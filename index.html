@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D オセロ</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #1a1a2e;
+      color: #eee;
+      font-family: 'Segoe UI', sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    #header {
+      padding: 12px 24px;
+      text-align: center;
+      z-index: 10;
+    }
+    h1 {
+      font-size: 1.6rem;
+      background: linear-gradient(90deg, #00d4ff, #a855f7);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 6px;
+    }
+    #info {
+      display: flex;
+      gap: 24px;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    .score-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255,255,255,0.08);
+      padding: 6px 14px;
+      border-radius: 20px;
+    }
+    .dot {
+      width: 18px; height: 18px;
+      border-radius: 50%;
+      border: 2px solid rgba(255,255,255,0.3);
+    }
+    .dot.black { background: #222; }
+    .dot.white { background: #f0f0f0; }
+    .score { font-size: 1.1rem; font-weight: bold; }
+    #turn-indicator {
+      font-size: 0.95rem;
+      padding: 5px 16px;
+      border-radius: 20px;
+      background: rgba(255,255,255,0.1);
+    }
+    #canvas-wrapper {
+      flex: 1;
+      width: 100%;
+      position: relative;
+    }
+    canvas { display: block; }
+    #controls {
+      position: absolute;
+      bottom: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    button {
+      padding: 7px 18px;
+      border: none;
+      border-radius: 20px;
+      cursor: pointer;
+      font-size: 0.85rem;
+      font-weight: 600;
+      transition: all 0.2s;
+    }
+    #btn-reset {
+      background: linear-gradient(135deg, #667eea, #764ba2);
+      color: white;
+    }
+    #btn-reset:hover { opacity: 0.85; transform: scale(1.05); }
+    .layer-btn {
+      background: rgba(255,255,255,0.12);
+      color: #eee;
+      border: 1px solid rgba(255,255,255,0.2);
+    }
+    .layer-btn.active {
+      background: linear-gradient(135deg, #00d4ff55, #a855f755);
+      border-color: #a855f7;
+    }
+    .layer-btn:hover { opacity: 0.85; }
+    #message {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      background: rgba(0,0,0,0.85);
+      border: 2px solid #a855f7;
+      border-radius: 16px;
+      padding: 24px 40px;
+      text-align: center;
+      display: none;
+      z-index: 100;
+    }
+    #message h2 { font-size: 1.4rem; margin-bottom: 10px; color: #a855f7; }
+    #message p { margin-bottom: 16px; color: #ccc; }
+    #msg-ok {
+      background: linear-gradient(135deg, #667eea, #764ba2);
+      color: white;
+      padding: 8px 28px;
+      border-radius: 20px;
+      border: none;
+      cursor: pointer;
+      font-size: 1rem;
+    }
+    #hint {
+      position: absolute;
+      top: 8px;
+      right: 12px;
+      font-size: 0.75rem;
+      color: rgba(255,255,255,0.4);
+      line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+  <div id="header">
+    <h1>3D オセロ (4×4×4)</h1>
+    <div id="info">
+      <div class="score-box">
+        <div class="dot black"></div>
+        <span class="score" id="score-black">2</span>
+      </div>
+      <div id="turn-indicator">黒のターン</div>
+      <div class="score-box">
+        <div class="dot white"></div>
+        <span class="score" id="score-white">2</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="canvas-wrapper">
+    <canvas id="c"></canvas>
+    <div id="controls">
+      <button class="layer-btn active" data-layer="0">層 0</button>
+      <button class="layer-btn active" data-layer="1">層 1</button>
+      <button class="layer-btn active" data-layer="2">層 2</button>
+      <button class="layer-btn active" data-layer="3">層 3</button>
+      <button id="btn-reset">リセット</button>
+    </div>
+    <div id="hint">ドラッグ: 視点回転<br>スクロール: ズーム<br>クリック: 駒を置く</div>
+  </div>
+
+  <div id="message">
+    <h2 id="msg-title">ゲーム終了</h2>
+    <p id="msg-body"></p>
+    <button id="msg-ok">もう一度</button>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+  // ========== ゲームロジック ==========
+  const SIZE = 4;
+
+  function createBoard() {
+    const b = [];
+    for (let z = 0; z < SIZE; z++) {
+      b.push([]);
+      for (let y = 0; y < SIZE; y++) {
+        b[z].push(new Array(SIZE).fill(0));
+      }
+    }
+    // 初期配置 (中央 2x2x2 の4マス)
+    b[1][1][1] = 1; b[1][2][2] = 1;
+    b[2][2][1] = 1; b[2][1][2] = 1;
+    b[1][1][2] = 2; b[1][2][1] = 2;
+    b[2][2][2] = 2; b[2][1][1] = 2;
+    return b;
+  }
+
+  // 26方向
+  const DIRS = [];
+  for (let dz = -1; dz <= 1; dz++)
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++)
+        if (dz !== 0 || dy !== 0 || dx !== 0)
+          DIRS.push([dz, dy, dx]);
+
+  function inBounds(z, y, x) {
+    return z >= 0 && z < SIZE && y >= 0 && y < SIZE && x >= 0 && x < SIZE;
+  }
+
+  function getFlips(board, z, y, x, player) {
+    if (board[z][y][x] !== 0) return [];
+    const opp = 3 - player;
+    const allFlips = [];
+    for (const [dz, dy, dx] of DIRS) {
+      const line = [];
+      let nz = z + dz, ny = y + dy, nx = x + dx;
+      while (inBounds(nz, ny, nx) && board[nz][ny][nx] === opp) {
+        line.push([nz, ny, nx]);
+        nz += dz; ny += dy; nx += dx;
+      }
+      if (line.length > 0 && inBounds(nz, ny, nx) && board[nz][ny][nx] === player) {
+        allFlips.push(...line);
+      }
+    }
+    return allFlips;
+  }
+
+  function getValidMoves(board, player) {
+    const moves = [];
+    for (let z = 0; z < SIZE; z++)
+      for (let y = 0; y < SIZE; y++)
+        for (let x = 0; x < SIZE; x++)
+          if (getFlips(board, z, y, x, player).length > 0)
+            moves.push([z, y, x]);
+    return moves;
+  }
+
+  function placeStone(board, z, y, x, player) {
+    const flips = getFlips(board, z, y, x, player);
+    if (flips.length === 0) return false;
+    board[z][y][x] = player;
+    for (const [fz, fy, fx] of flips) board[fz][fy][fx] = player;
+    return true;
+  }
+
+  function countStones(board) {
+    let b = 0, w = 0;
+    for (let z = 0; z < SIZE; z++)
+      for (let y = 0; y < SIZE; y++)
+        for (let x = 0; x < SIZE; x++) {
+          if (board[z][y][x] === 1) b++;
+          else if (board[z][y][x] === 2) w++;
+        }
+    return { b, w };
+  }
+
+  // ========== Three.js 3D レンダリング ==========
+  const canvas = document.getElementById('c');
+  const wrapper = document.getElementById('canvas-wrapper');
+
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x1a1a2e);
+  scene.fog = new THREE.Fog(0x1a1a2e, 20, 60);
+
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+  camera.position.set(10, 12, 14);
+  camera.lookAt(0, 0, 0);
+
+  // ライト
+  const ambient = new THREE.AmbientLight(0xffffff, 0.5);
+  scene.add(ambient);
+  const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+  dirLight.position.set(10, 20, 10);
+  dirLight.castShadow = true;
+  scene.add(dirLight);
+  const ptLight = new THREE.PointLight(0xa855f7, 0.6, 30);
+  ptLight.position.set(-5, 8, -5);
+  scene.add(ptLight);
+
+  // マテリアル
+  const MAT_BOARD = new THREE.MeshLambertMaterial({ color: 0x0d4a0d, transparent: true, opacity: 0.85 });
+  const MAT_GRID = new THREE.LineBasicMaterial({ color: 0x1a8a1a });
+  const MAT_BLACK = new THREE.MeshPhongMaterial({ color: 0x111111, shininess: 80, specular: 0x444444 });
+  const MAT_WHITE = new THREE.MeshPhongMaterial({ color: 0xeeeeee, shininess: 100, specular: 0x888888 });
+  const MAT_HINT = new THREE.MeshPhongMaterial({ color: 0x00d4ff, transparent: true, opacity: 0.45, shininess: 60 });
+  const MAT_EMPTY = new THREE.MeshLambertMaterial({ color: 0x1a4a1a, transparent: true, opacity: 0.3 });
+
+  const CELL = 2.2;  // セル間隔
+  const BOARD_H = 0.18;
+  const STONE_R = 0.75;
+  const HINT_R = 0.45;
+
+  // ゲーム状態
+  let board, currentPlayer, gameOver;
+  let visibleLayers = [true, true, true, true];
+  let stoneObjects = {}; // key = "z,y,x"
+  let hintObjects = [];
+  let cellObjects = []; // clickable cells
+  let validMoves = [];
+
+  function cellKey(z, y, x) { return `${z},${y},${x}`; }
+  function cellPos(z, y, x) {
+    return new THREE.Vector3(
+      (x - 1.5) * CELL,
+      z * CELL * 0.8,
+      (y - 1.5) * CELL
+    );
+  }
+
+  // グリッド（層ごと）
+  const layerGroups = [];
+  function buildGrid() {
+    for (let z = 0; z < SIZE; z++) {
+      const g = new THREE.Group();
+      const y0 = z * CELL * 0.8;
+      // ボード面
+      const geo = new THREE.BoxGeometry(SIZE * CELL - 0.1, BOARD_H, SIZE * CELL - 0.1);
+      const board3d = new THREE.Mesh(geo, MAT_BOARD.clone());
+      board3d.position.set(0, y0 - BOARD_H / 2 - 0.02, 0);
+      board3d.receiveShadow = true;
+      g.add(board3d);
+      // グリッドライン
+      const lineMat = new THREE.LineBasicMaterial({ color: z === 0 ? 0x2aaa2a : 0x1a6a1a, opacity: 0.6, transparent: true });
+      for (let i = 0; i <= SIZE; i++) {
+        const off = (i - SIZE / 2) * CELL;
+        const half = SIZE * CELL / 2;
+        const pts1 = [new THREE.Vector3(-half, y0, off), new THREE.Vector3(half, y0, off)];
+        const pts2 = [new THREE.Vector3(off, y0, -half), new THREE.Vector3(off, y0, half)];
+        g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts1), lineMat));
+        g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts2), lineMat));
+      }
+      // 層ラベル
+      scene.add(g);
+      layerGroups.push(g);
+    }
+  }
+
+  // clickable セルメッシュ
+  const cellGeo = new THREE.CylinderGeometry(STONE_R, STONE_R, 0.05, 24);
+  function buildCells() {
+    cellObjects.forEach(m => scene.remove(m));
+    cellObjects = [];
+    for (let z = 0; z < SIZE; z++) {
+      for (let y = 0; y < SIZE; y++) {
+        for (let x = 0; x < SIZE; x++) {
+          const m = new THREE.Mesh(cellGeo, MAT_EMPTY.clone());
+          const p = cellPos(z, y, x);
+          m.position.copy(p);
+          m.userData = { z, y, x };
+          scene.add(m);
+          cellObjects.push(m);
+        }
+      }
+    }
+  }
+
+  const stoneGeo = new THREE.SphereGeometry(STONE_R, 28, 18);
+  const hintGeo = new THREE.SphereGeometry(HINT_R, 16, 12);
+
+  function updateScene() {
+    // 既存駒除去
+    Object.values(stoneObjects).forEach(o => scene.remove(o));
+    stoneObjects = {};
+    hintObjects.forEach(o => scene.remove(o));
+    hintObjects = [];
+
+    validMoves = getValidMoves(board, currentPlayer);
+
+    for (let z = 0; z < SIZE; z++) {
+      const visible = visibleLayers[z];
+      layerGroups[z].visible = visible;
+
+      for (let y = 0; y < SIZE; y++) {
+        for (let x = 0; x < SIZE; x++) {
+          const v = board[z][y][x];
+          const p = cellPos(z, y, x);
+          if (v !== 0 && visible) {
+            const mat = v === 1 ? MAT_BLACK : MAT_WHITE;
+            const mesh = new THREE.Mesh(stoneGeo, mat);
+            mesh.position.copy(p);
+            mesh.castShadow = true;
+            scene.add(mesh);
+            stoneObjects[cellKey(z, y, x)] = mesh;
+          }
+        }
+      }
+    }
+
+    // ヒント表示
+    for (const [z, y, x] of validMoves) {
+      if (!visibleLayers[z]) continue;
+      const p = cellPos(z, y, x);
+      const h = new THREE.Mesh(hintGeo, MAT_HINT.clone());
+      h.position.copy(p);
+      scene.add(h);
+      hintObjects.push(h);
+    }
+
+    // UI更新
+    const { b, w } = countStones(board);
+    document.getElementById('score-black').textContent = b;
+    document.getElementById('score-white').textContent = w;
+    document.getElementById('turn-indicator').textContent =
+      gameOver ? 'ゲーム終了' : (currentPlayer === 1 ? '● 黒のターン' : '○ 白のターン');
+  }
+
+  // ========== マウス操作 ==========
+  const raycaster = new THREE.Raycaster();
+  const mouse = new THREE.Vector2();
+
+  canvas.addEventListener('click', (e) => {
+    if (gameOver) return;
+    const rect = canvas.getBoundingClientRect();
+    mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(mouse, camera);
+
+    // ヒントメッシュとのインターセクト
+    const hits = raycaster.intersectObjects(hintObjects);
+    if (hits.length === 0) return;
+    const hit = hits[0].object;
+    // ヒントの位置から z,y,x を割り出す
+    const pos = hit.position;
+    let bestZ = 0, bestY = 0, bestX = 0, bestD = Infinity;
+    for (const [z, y, x] of validMoves) {
+      const p = cellPos(z, y, x);
+      const d = pos.distanceTo(p);
+      if (d < bestD) { bestD = d; bestZ = z; bestY = y; bestX = x; }
+    }
+    placeMoveAndUpdate(bestZ, bestY, bestX);
+  });
+
+  function placeMoveAndUpdate(z, y, x) {
+    if (!placeStone(board, z, y, x, currentPlayer)) return;
+    currentPlayer = 3 - currentPlayer;
+
+    let nextMoves = getValidMoves(board, currentPlayer);
+    if (nextMoves.length === 0) {
+      // パス
+      currentPlayer = 3 - currentPlayer;
+      nextMoves = getValidMoves(board, currentPlayer);
+      if (nextMoves.length === 0) {
+        gameOver = true;
+        updateScene();
+        showGameOver();
+        return;
+      }
+    }
+    updateScene();
+  }
+
+  function showGameOver() {
+    const { b, w } = countStones(board);
+    const msgEl = document.getElementById('message');
+    const title = document.getElementById('msg-title');
+    const body = document.getElementById('msg-body');
+    title.textContent = 'ゲーム終了！';
+    if (b > w) body.textContent = `黒の勝ち！ (黒 ${b} - 白 ${w})`;
+    else if (w > b) body.textContent = `白の勝ち！ (黒 ${b} - 白 ${w})`;
+    else body.textContent = `引き分け！ (${b} - ${w})`;
+    msgEl.style.display = 'block';
+  }
+
+  // ========== カメラ操作 ==========
+  let isDragging = false;
+  let prevMouse = { x: 0, y: 0 };
+  let spherical = { theta: 0.6, phi: 0.9, r: 20 };
+
+  function updateCamera() {
+    const x = spherical.r * Math.sin(spherical.phi) * Math.sin(spherical.theta);
+    const y = spherical.r * Math.cos(spherical.phi) + 3;
+    const z = spherical.r * Math.sin(spherical.phi) * Math.cos(spherical.theta);
+    camera.position.set(x, y, z);
+    camera.lookAt(0, 3, 0);
+  }
+  updateCamera();
+
+  canvas.addEventListener('mousedown', e => { isDragging = true; prevMouse = { x: e.clientX, y: e.clientY }; });
+  canvas.addEventListener('mouseup', () => { isDragging = false; });
+  canvas.addEventListener('mousemove', e => {
+    if (!isDragging) return;
+    const dx = e.clientX - prevMouse.x;
+    const dy = e.clientY - prevMouse.y;
+    spherical.theta -= dx * 0.01;
+    spherical.phi = Math.max(0.2, Math.min(Math.PI - 0.2, spherical.phi + dy * 0.01));
+    prevMouse = { x: e.clientX, y: e.clientY };
+    updateCamera();
+  });
+  canvas.addEventListener('wheel', e => {
+    spherical.r = Math.max(8, Math.min(40, spherical.r + e.deltaY * 0.04));
+    updateCamera();
+  });
+
+  // タッチ操作
+  let lastTouch = null;
+  canvas.addEventListener('touchstart', e => { lastTouch = e.touches[0]; });
+  canvas.addEventListener('touchmove', e => {
+    e.preventDefault();
+    if (!lastTouch) return;
+    const t = e.touches[0];
+    const dx = t.clientX - lastTouch.clientX;
+    const dy = t.clientY - lastTouch.clientY;
+    spherical.theta -= dx * 0.012;
+    spherical.phi = Math.max(0.2, Math.min(Math.PI - 0.2, spherical.phi + dy * 0.012));
+    lastTouch = t;
+    updateCamera();
+  }, { passive: false });
+
+  // ========== 層表示切り替え ==========
+  document.querySelectorAll('.layer-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const l = parseInt(btn.dataset.layer);
+      visibleLayers[l] = !visibleLayers[l];
+      btn.classList.toggle('active', visibleLayers[l]);
+      updateScene();
+    });
+  });
+
+  // ========== リセット ==========
+  function initGame() {
+    board = createBoard();
+    currentPlayer = 1;
+    gameOver = false;
+    document.getElementById('message').style.display = 'none';
+    updateScene();
+  }
+
+  document.getElementById('btn-reset').addEventListener('click', initGame);
+  document.getElementById('msg-ok').addEventListener('click', initGame);
+
+  // ========== リサイズ ==========
+  function resize() {
+    const w = wrapper.clientWidth;
+    const h = wrapper.clientHeight;
+    renderer.setSize(w, h);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener('resize', resize);
+
+  // ========== アニメーションループ ==========
+  let t = 0;
+  function animate() {
+    requestAnimationFrame(animate);
+    t += 0.016;
+    // ヒントをパルスアニメーション
+    hintObjects.forEach((h, i) => {
+      const s = 0.85 + 0.2 * Math.sin(t * 3 + i);
+      h.scale.setScalar(s);
+      h.material.opacity = 0.35 + 0.2 * Math.sin(t * 3 + i);
+    });
+    // 駒の微妙な浮動
+    Object.values(stoneObjects).forEach((m, i) => {
+      m.position.y += Math.sin(t * 1.2 + i * 0.5) * 0.002;
+    });
+    renderer.render(scene, camera);
+  }
+
+  // ========== 初期化 ==========
+  buildGrid();
+  buildCells();
+  resize();
+  initGame();
+  animate();
+  </script>
+</body>
+</html>
